@@ -19,6 +19,7 @@ Deixe a Phinx rodando e, na aba **Trilhas** do painel, troque a saída para **Di
 
 - Arquivos do PC e links do YouTube tocam no Discord.
 - Spotify só toca no computador (o Spotify não permite transmitir pelo bot).
+- O painel manda a playlist inteira. A Phinx troca de música com crossfade, respeita início, fim e trecho em loop de cada trilha, e segue sozinha para a próxima.
 
 A ponte com o painel fica em `http://127.0.0.1:3131` e só aceita conexões do próprio PC. Se quiser uma senha, preencha `PHINX_KEY` aqui e no `.env.local` do Crimson Dawn.
 
@@ -31,6 +32,7 @@ Só o Mestre (`MESTRE_ID`) controla a voz. Qualquer outro leva patada.
 | `>help` | Ajuda (diferente para o Mestre e para os outros) |
 | `>join` / `>leave` | Entra ou sai do seu canal de voz |
 | `>play <link do YouTube>` | Toca o áudio do link |
+| `>next` | Pula para a próxima da playlist (com crossfade) |
 | `>pause` / `>resume` / `>stop` | Controla o que está tocando |
 | `>volume <0-100>` | Ajusta o volume |
 | `>tocando` | Diz o que está tocando |

@@ -3,8 +3,8 @@
  *
  * Duas funções:
  *  1. Responder no Discord com comandos de prefixo ">" (educada com o Mestre, ácida com o resto).
- *  2. Tocar as trilhas do Crimson Dawn no canal de voz. O painel fala com ela por uma ponte HTTP
- *     que só aceita conexões do próprio PC (127.0.0.1).
+ *  2. Tocar a playlist do Crimson Dawn no canal de voz, com crossfade, minutagem e trechos em loop.
+ *     O painel fala com ela por uma ponte HTTP que só aceita conexões do próprio PC (127.0.0.1).
  *
  * Rodar:  npm install  →  copiar .env.example para .env  →  npm start
  */
@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { Readable } from "node:stream";
 import {
   AudioPlayerStatus,
   createAudioPlayer,
@@ -68,6 +69,7 @@ const HELP_MESTRE = [
   "`>join` entro no seu canal de voz",
   "`>leave` saio do canal",
   "`>play <link do YouTube>` toco o áudio do link",
+  "`>next` pulo para a próxima da playlist",
   "`>pause` · `>resume` · `>stop` controlo o que está tocando",
   "`>volume <0-100>` ajusto o volume",
   "`>tocando` digo o que está tocando",
@@ -80,72 +82,292 @@ const HELP_OUTROS = [
   "Música, canal de voz e o resto? Pede pro Mestre. Se ele quiser, eu toco. Se você pedir, eu ignoro.",
 ].join("\n");
 
-// ─────────────────────────── Voz ───────────────────────────
+// ─────────────────────────── Voz: mixer com crossfade ───────────────────────────
+//
+// O áudio de cada faixa sai do ffmpeg como PCM (48 kHz, estéreo, 16 bits). O mixer junta as faixas
+// em quadros de 20 ms, cada uma com o próprio volume e envelope de fade. Assim a faixa que sai e a
+// que entra tocam juntas durante o crossfade, e um trecho em loop emenda sem buraco.
+
+const RATE = 48000;
+const FRAME = 3840; // 20 ms × 2 canais × 2 bytes
+const FRAME_S = 0.02;
+const MAX_BUF = FRAME * 50 * 6; // ~6 s guardados por faixa
+const LOW_BUF = FRAME * 50 * 3;
+
+const AUDIO_EXT = [".mp3", ".ogg", ".oga", ".opus", ".wav", ".flac", ".m4a", ".aac", ".webm"];
+const YT_RE = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i;
+
+let ytdlpOk = null;
+function checkYtdlp() {
+  return new Promise((resolve) => {
+    const p = spawn(YTDLP, ["--version"], { stdio: "ignore" });
+    p.on("error", () => resolve(false));
+    p.on("exit", (code) => resolve(code === 0));
+  });
+}
+
+/** Duração em segundos (arquivo pelo ffmpeg, YouTube pelo yt-dlp). null se não der para saber. */
+function probeDuration(track) {
+  return new Promise((resolve) => {
+    let out = "";
+    const p =
+      track.kind === "youtube"
+        ? spawn(YTDLP, ["--no-playlist", "--print", "duration", "-q", track.ref], { stdio: ["ignore", "pipe", "ignore"] })
+        : spawn(ffmpegPath, ["-hide_banner", "-i", track.ref], { stdio: ["ignore", "ignore", "pipe"] });
+    const stream = track.kind === "youtube" ? p.stdout : p.stderr;
+    stream.on("data", (d) => (out += d));
+    p.on("error", () => resolve(null));
+    p.on("close", () => {
+      if (track.kind === "youtube") {
+        const n = Number(out.trim());
+        return resolve(Number.isFinite(n) && n > 0 ? n : null);
+      }
+      const m = out.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      resolve(m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null);
+    });
+    setTimeout(() => p.kill("SIGKILL"), 15000);
+  });
+}
+
+class Source {
+  /** @param {{qid:string, kind:"local"|"youtube", ref:string, title:string, volume:number, loop:boolean, start?:number, end?:number}} track */
+  constructor(track) {
+    this.track = track;
+    this.vol = Math.max(0, Math.min(1, track.volume / 100));
+    this.env = 0; // envelope do fade, 0 a 1
+    this.target = 1;
+    this.step = 1;
+    this.chunks = [];
+    this.buffered = 0;
+    this.frames = 0; // quadros já tocados na passada atual
+    this.done = false; // não vem mais áudio
+    this.procs = [];
+    this.stream = null;
+    this.duration = track.end != null ? track.end - (track.start ?? 0) : null;
+    this.advanced = false;
+    this.spawn();
+    if (this.duration == null && !track.loop) probeDuration(track).then((d) => d != null && (this.duration = Math.max(0, d - (track.start ?? 0))));
+  }
+
+  get position() {
+    return (this.track.start ?? 0) + this.frames * FRAME_S;
+  }
+
+  spawn() {
+    const t = this.track;
+    const seek = t.start ? ["-ss", String(t.start)] : [];
+    const len = t.end != null ? ["-t", String(Math.max(0.05, t.end - (t.start ?? 0)))] : [];
+    const out = ["-f", "s16le", "-ar", String(RATE), "-ac", "2", "pipe:1"];
+    const quiet = ["-hide_banner", "-loglevel", "error"];
+    let ff;
+    if (t.kind === "youtube") {
+      const yt = spawn(YTDLP, ["-f", "bestaudio/best", "--no-playlist", "-q", "-o", "-", t.ref], { stdio: ["ignore", "pipe", "ignore"] });
+      // no áudio que chega por cano, o corte acontece depois de ler (saída)
+      ff = spawn(ffmpegPath, [...quiet, "-i", "pipe:0", ...seek, ...len, ...out], { stdio: ["pipe", "pipe", "ignore"] });
+      yt.stdout.pipe(ff.stdin);
+      yt.on("error", (e) => console.error("[yt-dlp]", e.message));
+      ff.stdin.on("error", () => {});
+      this.procs.push(yt, ff);
+    } else {
+      ff = spawn(ffmpegPath, [...quiet, ...seek, "-i", t.ref, ...len, ...out], { stdio: ["ignore", "pipe", "ignore"] });
+      this.procs.push(ff);
+    }
+    ff.on("error", (e) => console.error("[ffmpeg]", e.message));
+    const stream = ff.stdout;
+    this.stream = stream;
+    stream.on("data", (c) => {
+      this.chunks.push(c);
+      this.buffered += c.length;
+      if (this.buffered > MAX_BUF) stream.pause();
+    });
+    stream.on("end", () => {
+      this.procs = this.procs.filter((p) => p.exitCode === null && !p.killed);
+      if (this.dead) return;
+      // repetição: a próxima passada já começa a decodificar enquanto o fim da atual ainda toca
+      if (this.track.loop) this.spawn();
+      else this.done = true;
+    });
+  }
+
+  /** Um quadro de 20 ms, ou null se o áudio ainda não chegou. */
+  take() {
+    if (this.buffered < FRAME) {
+      if (!this.done || this.buffered === 0) return null;
+      // sobra do fim: completa com silêncio
+      const last = Buffer.alloc(FRAME);
+      Buffer.concat(this.chunks).copy(last);
+      this.chunks = [];
+      this.buffered = 0;
+      return last;
+    }
+    let out;
+    const head = this.chunks[0];
+    if (head.length >= FRAME) {
+      out = head.subarray(0, FRAME);
+      if (head.length === FRAME) this.chunks.shift();
+      else this.chunks[0] = head.subarray(FRAME);
+    } else {
+      out = Buffer.alloc(FRAME);
+      let filled = 0;
+      while (filled < FRAME) {
+        const c = this.chunks[0];
+        const n = Math.min(FRAME - filled, c.length);
+        c.copy(out, filled, 0, n);
+        filled += n;
+        if (n === c.length) this.chunks.shift();
+        else this.chunks[0] = c.subarray(n);
+      }
+    }
+    this.buffered -= FRAME;
+    this.frames++;
+    if (this.track.loop && this.track.end != null && this.duration && this.frames * FRAME_S >= this.duration) this.frames = 0;
+    if (this.buffered < LOW_BUF && this.stream?.isPaused()) this.stream.resume();
+    return out;
+  }
+
+  get finished() {
+    return this.done && this.buffered === 0;
+  }
+
+  fadeTo(target, seconds) {
+    this.target = target;
+    const frames = Math.max(1, Math.round(seconds / FRAME_S));
+    this.step = Math.abs(target - this.env) / frames || 1;
+    if (seconds <= 0) this.env = target;
+  }
+
+  kill() {
+    this.dead = true;
+    for (const p of this.procs) {
+      try {
+        p.kill("SIGKILL");
+      } catch {}
+    }
+    this.procs = [];
+    this.chunks = [];
+    this.buffered = 0;
+  }
+}
+
+class Mixer extends Readable {
+  constructor() {
+    super({ highWaterMark: FRAME * 8 });
+    /** @type {Source[]} */
+    this.sources = [];
+    this.silent = 0;
+  }
+
+  _read() {
+    const acc = new Float32Array(FRAME / 2);
+    for (const s of this.sources) {
+      const buf = s.take();
+      // envelope anda um passo por quadro, mesmo se o áudio ainda não chegou
+      if (s.env < s.target) s.env = Math.min(s.target, s.env + s.step);
+      else if (s.env > s.target) s.env = Math.max(s.target, s.env - s.step);
+      if (!buf) continue;
+      const g = s.vol * s.env * s.env; // curva suave
+      if (g === 0) continue;
+      for (let i = 0; i < acc.length; i++) acc[i] += buf.readInt16LE(i * 2) * g;
+    }
+    const out = Buffer.allocUnsafe(FRAME);
+    for (let i = 0; i < acc.length; i++) out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(acc[i]))), i * 2);
+    this.push(out);
+
+    // limpeza: faixas que terminaram o fade out ou acabaram
+    for (const s of this.sources.slice()) {
+      if ((s.target === 0 && s.env === 0) || s.finished) {
+        s.kill();
+        this.sources.splice(this.sources.indexOf(s), 1);
+        if (s.finished) queueMicrotask(() => onSourceFinished(s));
+      }
+    }
+    const cur = this.sources.find((s) => s.track.qid === playlist.currentQid && s.target > 0);
+    if (cur && !cur.track.loop && !cur.advanced && cur.duration != null && cur.frames * FRAME_S >= cur.duration - playlist.fade) {
+      cur.advanced = true;
+      queueMicrotask(() => advance(1));
+    }
+    // dois segundos sem nada: desliga a saída
+    this.silent = this.sources.length ? 0 : this.silent + 1;
+    if (this.silent === 100) queueMicrotask(stopOutput);
+  }
+
+  destroyAll() {
+    for (const s of this.sources) s.kill();
+    this.sources = [];
+  }
+}
 
 const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
-/** @type {{ kind: "file"|"local"|"youtube", ref: string, title: string, volume: number, loop: boolean } | null} */
-let current = null;
-let resource = null;
-let procs = [];
-let ytdlpOk = null;
-
-function killProcs() {
-  for (const p of procs) {
-    try {
-      p.kill("SIGKILL");
-    } catch {}
-  }
-  procs = [];
-}
-
-/** Áudio cru (PCM 48 kHz estéreo) saindo do ffmpeg, vindo de um arquivo ou do yt-dlp. */
-function makeStream(track) {
-  const ffArgs = ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"];
-  if (track.kind === "youtube") {
-    const yt = spawn(YTDLP, ["-f", "bestaudio/best", "--no-playlist", "-q", "-o", "-", track.ref], { stdio: ["ignore", "pipe", "pipe"] });
-    const ff = spawn(ffmpegPath, ffArgs, { stdio: ["pipe", "pipe", "pipe"] });
-    yt.stdout.pipe(ff.stdin);
-    yt.on("error", (e) => console.error("[yt-dlp]", e.message));
-    ff.stdin.on("error", () => {});
-    procs = [yt, ff];
-    return ff.stdout;
-  }
-  const args = ffArgs.slice();
-  args[args.indexOf("pipe:0")] = track.ref;
-  const ff = spawn(ffmpegPath, args, { stdio: ["ignore", "pipe", "pipe"] });
-  procs = [ff];
-  return ff.stdout;
-}
-
-function startTrack(track) {
-  killProcs();
-  const stream = makeStream(track);
-  resource = createAudioResource(stream, { inputType: StreamType.Raw, inlineVolume: true });
-  resource.volume?.setVolume(Math.max(0, Math.min(1, track.volume / 100)));
-  player.play(resource);
-  current = track;
-}
-
-/** Diminui o volume aos poucos antes de trocar ou parar, para não cortar seco. */
-async function fadeOut(ms = 700) {
-  const v = resource?.volume;
-  if (!v || player.state.status !== AudioPlayerStatus.Playing) return;
-  const from = v.volume;
-  const steps = 14;
-  for (let i = 1; i <= steps; i++) {
-    v.setVolume(from * (1 - i / steps));
-    await new Promise((r) => setTimeout(r, ms / steps));
-  }
-}
-
-player.on(AudioPlayerStatus.Idle, () => {
-  if (current?.loop) startTrack(current);
-  else {
-    current = null;
-    killProcs();
-  }
-});
 player.on("error", (e) => console.error("[voz]", e.message));
+/** @type {Mixer | null} */
+let mixer = null;
+let resource = null;
+
+function ensureMixer() {
+  if (mixer && player.state.status !== AudioPlayerStatus.Idle) return mixer;
+  mixer?.destroyAll();
+  mixer = new Mixer();
+  resource = createAudioResource(mixer, { inputType: StreamType.Raw });
+  player.play(resource);
+  return mixer;
+}
+
+function stopOutput() {
+  if (mixer && mixer.sources.length) return;
+  mixer?.destroyAll();
+  mixer = null;
+  player.stop(true);
+}
+
+/** Playlist recebida do painel (ou do >play). */
+const playlist = {
+  /** @type {any[]} */ tracks: [],
+  /** @type {string|null} */ currentQid: null,
+  fade: 2,
+  repeatList: false,
+};
+
+const currentSource = () => mixer?.sources.find((s) => s.track.qid === playlist.currentQid && s.target > 0) ?? null;
+
+/** Troca para a faixa: a atual faz fade out enquanto a nova faz fade in. */
+function playTrack(track) {
+  const m = ensureMixer();
+  const fade = playlist.fade;
+  for (const s of m.sources) s.fadeTo(0, fade);
+  const src = new Source(track);
+  src.env = fade > 0 ? 0 : 1;
+  src.fadeTo(1, fade);
+  m.sources.push(src);
+  playlist.currentQid = track.qid;
+  if (player.state.status === AudioPlayerStatus.Paused) player.unpause();
+}
+
+function advance(dir) {
+  const list = playlist.tracks;
+  const i = list.findIndex((t) => t.qid === playlist.currentQid);
+  let j = i + dir;
+  if (j >= list.length || j < 0) {
+    if (!playlist.repeatList || !list.length) {
+      playlist.currentQid = null;
+      return;
+    }
+    j = (j + list.length) % list.length;
+  }
+  playTrack(list[j]);
+}
+
+function onSourceFinished(s) {
+  // acabou sem crossfade (duração desconhecida): segue a lista com fade in
+  if (s.track.qid === playlist.currentQid && !s.advanced) {
+    s.advanced = true;
+    advance(1);
+  }
+}
+
+function fadeOutAll(seconds = 0.8) {
+  playlist.currentQid = null;
+  for (const s of mixer?.sources ?? []) s.fadeTo(0, seconds);
+}
 
 function findMestreVoice() {
   for (const g of client.guilds.cache.values()) {
@@ -176,19 +398,44 @@ async function join(channel) {
 }
 
 async function leave() {
-  await fadeOut(400);
-  current = null;
+  fadeOutAll(0.4);
+  await new Promise((r) => setTimeout(r, 450));
+  mixer?.destroyAll();
+  mixer = null;
   player.stop(true);
-  killProcs();
   currentConnection()?.connection.destroy();
 }
 
-function checkYtdlp() {
-  return new Promise((resolve) => {
-    const p = spawn(YTDLP, ["--version"], { stdio: "ignore" });
-    p.on("error", () => resolve(false));
-    p.on("exit", (code) => resolve(code === 0));
-  });
+/** Valida e normaliza uma faixa vinda de fora. Lança erro com código HTTP. */
+async function cleanTrack(t) {
+  const kind = t.kind === "local" || t.kind === "file" ? "local" : t.kind === "youtube" ? "youtube" : null;
+  if (!kind) throw Object.assign(new Error("Só toco arquivos do PC e links do YouTube."), { code: 400 });
+  const ref = String(t.ref ?? "");
+  if (kind === "local") {
+    if (!path.isAbsolute(ref) || !AUDIO_EXT.includes(path.extname(ref).toLowerCase()) || !existsSync(ref)) {
+      throw Object.assign(new Error(`Arquivo de áudio não encontrado: ${path.basename(ref)}`), { code: 400 });
+    }
+  } else if (!YT_RE.test(ref)) throw Object.assign(new Error("Link do YouTube inválido."), { code: 400 });
+  const num = (v) => (v === undefined || v === null || v === "" || !Number.isFinite(Number(v)) ? undefined : Math.max(0, Number(v)));
+  const start = num(t.start);
+  let end = num(t.end);
+  if (end != null && start != null && end <= start) end = undefined;
+  return {
+    qid: String(t.qid ?? Math.random().toString(36).slice(2)),
+    kind,
+    ref,
+    title: String(t.title || path.basename(ref)),
+    volume: Math.max(0, Math.min(100, Number(t.volume) || 80)),
+    loop: !!t.loop,
+    start,
+    end,
+  };
+}
+
+async function requireYtdlp(tracks) {
+  if (!tracks.some((t) => t.kind === "youtube")) return;
+  ytdlpOk ??= await checkYtdlp();
+  if (!ytdlpOk) throw Object.assign(new Error("Para tocar YouTube no Discord, instale o yt-dlp (winget install yt-dlp) e reinicie a Phinx."), { code: 424 });
 }
 
 // ─────────────────────────── Discord ───────────────────────────
@@ -218,7 +465,7 @@ client.on(Events.MessageCreate, async (msg) => {
 
   if (comando === "help") return void msg.reply(mestre ? HELP_MESTRE : HELP_OUTROS);
 
-  const deVoz = ["join", "leave", "play", "pause", "resume", "stop", "volume", "tocando"];
+  const deVoz = ["join", "leave", "play", "next", "pause", "resume", "stop", "volume", "tocando"];
   if (deVoz.includes(comando) && !mestre) return void msg.reply(pick(FALAS.semPermissao));
 
   try {
@@ -235,16 +482,21 @@ client.on(Events.MessageCreate, async (msg) => {
         return void msg.reply(FALAS.sai);
       }
       case "play": {
-        if (!/^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(arg)) return void msg.reply(FALAS.linkRuim);
+        if (!YT_RE.test(arg)) return void msg.reply(FALAS.linkRuim);
         const ch = msg.member?.voice.channel;
         if (!currentConnection()) {
           if (!ch) return void msg.reply(FALAS.semCanalMestre);
           await join(ch);
         }
-        await fadeOut();
-        startTrack({ kind: "youtube", ref: arg, title: arg, volume: 80, loop: false });
+        const t = await cleanTrack({ kind: "youtube", ref: arg, title: arg, volume: 80 });
+        await requireYtdlp([t]);
+        playlist.tracks = [t];
+        playTrack(t);
         return void msg.react("🩸").catch(() => {});
       }
+      case "next":
+        advance(1);
+        return void msg.react("⏭️").catch(() => {});
       case "pause":
         player.pause();
         return void msg.react("⏸️").catch(() => {});
@@ -252,46 +504,43 @@ client.on(Events.MessageCreate, async (msg) => {
         player.unpause();
         return void msg.react("▶️").catch(() => {});
       case "stop":
-        if (!current) return void msg.reply(FALAS.nadaTocando);
-        await fadeOut();
-        current = null;
-        player.stop(true);
-        killProcs();
+        if (!currentSource()) return void msg.reply(FALAS.nadaTocando);
+        fadeOutAll();
         return void msg.reply(FALAS.parei);
       case "volume": {
         const v = Math.max(0, Math.min(100, Number(arg)));
         if (!Number.isFinite(v)) return void msg.reply("Um número de 0 a 100, Mestre.");
-        if (current) current.volume = v;
-        resource?.volume?.setVolume(v / 100);
+        const s = currentSource();
+        if (s) s.vol = v / 100;
         return void msg.reply(`Volume em ${v}, Mestre.`);
       }
-      case "tocando":
-        return void msg.reply(current ? `Tocando **${current.title}**, Mestre.` : FALAS.nadaTocando);
+      case "tocando": {
+        const s = currentSource();
+        return void msg.reply(s ? `Tocando **${s.track.title}**, Mestre.` : FALAS.nadaTocando);
+      }
       default:
         return void msg.reply(mestre ? FALAS.desconhecidoMestre : pick(FALAS.desconhecidoOutro));
     }
   } catch (e) {
     console.error(e);
-    return void msg.reply(mestre ? "Perdão, Mestre, algo deu errado. O erro está no terminal." : "Quebrei. Culpa sua, com certeza.");
+    return void msg.reply(mestre ? `Perdão, Mestre, algo deu errado: ${e.message}` : "Quebrei. Culpa sua, com certeza.");
   }
 });
 
 // ─────────────────────────── Ponte com o Crimson Dawn ───────────────────────────
 
-const AUDIO_EXT = [".mp3", ".ogg", ".oga", ".opus", ".wav", ".flac", ".m4a", ".aac", ".webm"];
-
 function status() {
   const conn = currentConnection();
   const mv = client.isReady() ? findMestreVoice() : null;
   const ch = conn ? conn.guild.channels.cache.get(conn.connection.joinConfig.channelId) : null;
+  const s = currentSource();
   return {
     online: client.isReady(),
     user: client.user?.tag,
     voice: conn ? { guild: conn.guild.name, channel: ch?.name ?? "?" } : null,
     mestreVoice: mv ? { guild: mv.guild.name, channel: mv.name } : null,
-    playing: current ? { kind: current.kind, title: current.title } : null,
+    playing: s ? { qid: s.track.qid, kind: s.track.kind, title: s.track.title, position: Math.round(s.position) } : null,
     paused: player.state.status === AudioPlayerStatus.Paused,
-    volume: current?.volume ?? null,
     ytdlp: ytdlpOk,
   };
 }
@@ -314,38 +563,44 @@ const routes = {
     await leave();
     return status();
   },
-  "POST /play": async (b) => {
-    if (!client.isReady()) throw Object.assign(new Error("Ainda estou acordando."), { code: 503 });
-    const kind = b.kind === "local" || b.kind === "file" ? "local" : b.kind === "youtube" ? "youtube" : null;
-    if (!kind) throw Object.assign(new Error("Só toco arquivos do PC e links do YouTube."), { code: 400 });
-    const ref = String(b.ref ?? "");
-    if (kind === "local") {
-      if (!path.isAbsolute(ref) || !AUDIO_EXT.includes(path.extname(ref).toLowerCase()) || !existsSync(ref)) {
-        throw Object.assign(new Error("Arquivo de áudio não encontrado."), { code: 400 });
+  /** Recebe a playlist inteira. Com "play", troca para essa faixa com crossfade. */
+  "POST /queue": async (b) => {
+    if (b.fade !== undefined) playlist.fade = Math.max(0, Math.min(10, Number(b.fade) || 0));
+    if (b.repeatList !== undefined) playlist.repeatList = !!b.repeatList;
+    const raw = Array.isArray(b.tracks) ? b.tracks.slice(0, 200) : [];
+    const tracks = [];
+    for (const t of raw) {
+      try {
+        tracks.push(await cleanTrack(t));
+      } catch (e) {
+        if (t.qid === b.play) throw e;
       }
-    } else {
-      if (!/^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(ref)) throw Object.assign(new Error("Link do YouTube inválido."), { code: 400 });
-      ytdlpOk ??= await checkYtdlp();
-      if (!ytdlpOk) throw Object.assign(new Error("Para tocar YouTube no Discord, instale o yt-dlp (winget install yt-dlp) e reinicie a Phinx."), { code: 424 });
     }
-    await ensureVoice();
-    await fadeOut();
-    startTrack({ kind, ref, title: String(b.title || path.basename(ref)), volume: Number(b.volume) || 80, loop: !!b.loop });
+    playlist.tracks = tracks;
+    // volume e repetição editados no painel valem para a faixa que já está tocando
+    const s = currentSource();
+    const fresh = s && tracks.find((t) => t.qid === s.track.qid);
+    if (s && fresh) {
+      s.vol = fresh.volume / 100;
+      s.track.loop = fresh.loop;
+    }
+    if (b.play) {
+      const t = tracks.find((x) => x.qid === b.play);
+      if (!t) throw Object.assign(new Error("Essa faixa não está na playlist."), { code: 400 });
+      if (!client.isReady()) throw Object.assign(new Error("Ainda estou acordando."), { code: 503 });
+      await requireYtdlp([t]);
+      await ensureVoice();
+      playTrack(t);
+    }
     return status();
   },
-  "POST /stop": async () => {
-    await fadeOut();
-    current = null;
-    player.stop(true);
-    killProcs();
-    return status();
-  },
+  "POST /next": async () => (advance(1), status()),
+  "POST /stop": async () => (fadeOutAll(), status()),
   "POST /pause": async () => (player.pause(), status()),
   "POST /resume": async () => (player.unpause(), status()),
   "POST /volume": async (b) => {
-    const v = Math.max(0, Math.min(100, Number(b.volume) || 0));
-    if (current) current.volume = v;
-    resource?.volume?.setVolume(v / 100);
+    const s = currentSource();
+    if (s) s.vol = Math.max(0, Math.min(100, Number(b.volume) || 0)) / 100;
     return status();
   },
 };
@@ -364,7 +619,7 @@ const server = http.createServer(async (req, res) => {
     let size = 0;
     for await (const c of req) {
       size += c.length;
-      if (size > 64_000) return send(413, { error: "Pedido grande demais" });
+      if (size > 512_000) return send(413, { error: "Pedido grande demais" });
       chunks.push(c);
     }
     try {
@@ -397,9 +652,10 @@ if (!TOKEN) {
 
 const shutdown = async () => {
   await leave().catch(() => {});
-  killProcs();
   await client.destroy();
   process.exit(0);
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+
+export { Mixer, Source, playlist, playTrack, advance };
