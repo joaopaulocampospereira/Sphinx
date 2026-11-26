@@ -1,21 +1,25 @@
 {
-  "name": "sphinx",
-  "version": "1.0.0",
-  "main": "Sphinx.js",
-  "live": "nodemon Sphinx.js",
+  "name": "phinx",
+  "version": "2.0.0",
+  "description": "Phinx, a bot ácida do Mestre. Toca as trilhas do Crimson Dawn no Discord.",
+  "type": "module",
+  "main": "phinx.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node --env-file=.env phinx.js",
+    "dev": "node --watch --env-file=.env phinx.js"
   },
   "author": "Nexus Khrono Fenix",
   "license": "ISC",
-  "dependencies": {
-    "discord.js": "^12.5.1",
-    "ffbinaries": "^1.1.4",
-    "ffmpeg-static": "^4.2.7",
-    "opusscript": "0.0.7",
-    "ytdl": "^1.4.1",
-    "ytdl-core": "^4.8.3"
+  "engines": {
+    "node": ">=22.12"
   },
-  "devDependencies": {},
-  "description": ""
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "discord.js": "^14.28.1",
+    "ffmpeg-static": "^5.3.0",
+    "opusscript": "^0.1.1"
+  },
+  "allowScripts": {
+    "ffmpeg-static@5.3.0": true
+  }
 }
