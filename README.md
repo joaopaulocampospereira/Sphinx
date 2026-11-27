@@ -44,3 +44,18 @@ Só o Mestre (`MESTRE_ID`) controla a voz. Qualquer outro leva patada.
 | `>tocando` | Diz o que está tocando |
 | `>r <dados> [nome]` | Rola dados no canal, como `>r 2d20kh1+5 ataque` ou `>r 6x4d6dl1`. Lobisomem: `>r 7w2dif3`, `>r furia`. Assimilação: `>r as3+2`, `>r as3+2!`. Qualquer um pode (`>roll` e `>rolar` também) |
 | `ping`, `marco`, `bumerangue` | As brincadeiras de sempre |
+
+## Onde fica cada coisa
+
+`phinx.js` só liga as peças. O resto está em `src/`:
+
+| Arquivo | O que tem |
+| --- | --- |
+| `config.js` | Variáveis do `.env` |
+| `personalidade.js` | Falas, ajuda e brincadeiras |
+| `cliente.js` | Cliente do Discord e erro com código HTTP |
+| `audio.js` | ffmpeg/yt-dlp por faixa e o mixer com crossfade |
+| `voz.js` | Canal de voz, playlist e o que está tocando |
+| `rolagens.js` | Leitura do `>r` e cartão das rolagens |
+| `comandos.js` | Comandos com `>` |
+| `ponte.js` | Ponte HTTP com o painel |

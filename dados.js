@@ -1,8 +1,10 @@
-// Gerado a partir de src/lib/dice.ts do Crimson Dawn (npx esbuild src/lib/dice.ts --format=esm --target=node20). Não edite aqui.
-class DiceError extends Error {
-}
-const MAX_DICE = 200;
-const MAX_SIDES = 1e4;
+// Gerado a partir de src/lib/dice.ts do Crimson Dawn (npx esbuild src/lib/dice.ts --bundle --format=esm --target=node20). Não edite aqui.
+
+// src/lib/dice/core.ts
+var DiceError = class extends Error {
+};
+var MAX_DICE = 200;
+var MAX_SIDES = 1e4;
 function randInt(max) {
   const buf = new Uint32Array(1);
   const limit = Math.floor(4294967296 / max) * max;
@@ -13,9 +15,9 @@ function randInt(max) {
   } while (x >= limit);
   return x % max + 1;
 }
-const HEAD_RE = /^(\d*)d(\d+|%|f)(.*)$/i;
-const MOD_RE = /^(?:(kh|kl|dh|dl|ro|r|k|d)(\d*)|(!)|(>=|<=|>|<|=)(\d+))/;
-const meets = (v, cmp, n) => cmp === ">=" ? v >= n : cmp === "<=" ? v <= n : cmp === ">" ? v > n : cmp === "<" ? v < n : v === n;
+var HEAD_RE = /^(\d*)d(\d+|%|f)(.*)$/i;
+var MOD_RE = /^(?:(kh|kl|dh|dl|ro|r|k|d)(\d*)|(!)|(>=|<=|>|<|=)(\d+))/;
+var meets = (v, cmp, n) => cmp === ">=" ? v >= n : cmp === "<=" ? v <= n : cmp === ">" ? v > n : cmp === "<" ? v < n : v === n;
 function rollTerm(raw, sign) {
   const t = raw.trim().toLowerCase();
   if (/^\d+$/.test(t)) {
@@ -100,48 +102,82 @@ function rollTerm(raw, sign) {
 function normalize(expr) {
   return expr.replace(/\s+/g, "").replace(/^\+/, "");
 }
-function systemNotation(expr) {
-  let m = /^(\d+)w(\d*)(?:dif(\d+))?$/i.exec(expr);
-  if (m) return { kind: "w5", rage: m[2] ? parseInt(m[2], 10) : 0, dif: m[3] ? parseInt(m[3], 10) : 0 };
-  if (/^f[uú]ria$/i.test(expr)) return { kind: "w5rage" };
-  m = /^as(\d+)(?:\+(\d+))?(?:m(\d+))?(!)?$/i.exec(expr);
-  if (m) return { kind: "assim", inst: parseInt(m[1], 10), apt: m[2] ? parseInt(m[2], 10) : 0, keep: m[3] ? parseInt(m[3], 10) : 1, assimilated: !!m[4] };
-  return null;
+var newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+// src/lib/dice/assimilacao.ts
+var ASSIM_FACES = {
+  6: ["", "", "p", "p", "ap", "s"],
+  10: ["", "", "p", "p", "ap", "s", "ss", "sa", "sap", "ssp"],
+  12: ["", "", "p", "p", "ap", "s", "ss", "sa", "sap", "ssp", "saap", "pp"]
+};
+var symCount = (sym, c) => [...sym].filter((x) => x === c).length;
+var symScore = (sym) => symCount(sym, "s") * 100 - symCount(sym, "p") * 10 + symCount(sym, "a");
+function recountAssim(r) {
+  const kept = r.terms.flatMap((t) => t.dice.filter((d) => d.kept));
+  const all = kept.map((d) => d.sym ?? "").join("");
+  const s = symCount(all, "s");
+  const a = symCount(all, "a");
+  const p = symCount(all, "p");
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const parts = [s && plural(s, "sucesso", "sucessos"), a && plural(a, "adapta\xE7\xE3o", "adapta\xE7\xF5es"), p && plural(p, "press\xE3o", "press\xF5es")].filter(Boolean);
+  for (const t of r.terms) t.subtotal = t.dice.filter((d) => d.kept).reduce((n, d) => n + symCount(d.sym ?? "", "s"), 0);
+  return { ...r, terms: [...r.terms], total: s, note: `Manteve ${kept.length} ${kept.length === 1 ? "dado" : "dados"}: ${parts.length ? parts.join(" \xB7 ") : "nada"}` };
 }
-function roll(expression, label, rule) {
-  const expr = normalize(expression);
-  const sysRule = rule ?? systemNotation(expr);
-  if (sysRule?.kind === "w5") return applyW5(expr, label, sysRule);
-  if (sysRule?.kind === "w5rage") return applyW5Rage(label);
-  if (sysRule?.kind === "assim") return applyAssim(expr, label, sysRule);
-  if (!expr) throw new DiceError("Digite uma rolagem, como 1d20+5");
-  if (expr.length > 200) throw new DiceError("Express\xE3o longa demais");
-  const terms = [];
-  const re = /([+-]?)([^+-]+)/g;
-  let m;
-  let consumed = 0;
-  while (m = re.exec(expr)) {
-    consumed += m[0].length;
-    terms.push(rollTerm(m[2], m[1] === "-" ? -1 : 1));
+function applyAssim(expr, label, rule) {
+  const { inst, apt, assimilated } = rule;
+  if (inst < 1 || inst > 10 || apt < 0 || apt > 10) throw new DiceError("Instinto de 1 a 10 e Aptid\xE3o de 0 a 10");
+  const terms = assimilated ? [rollTerm(`${inst + apt}d12`, 1)] : [rollTerm(`${inst}d6`, 1), ...apt ? [rollTerm(`${apt}d10`, 1)] : []];
+  const dice = terms.flatMap((t) => t.dice);
+  const keep = Math.max(1, Math.min(rule.keep + (assimilated ? 1 : 0), dice.length));
+  for (const t of terms) for (const d of t.dice) {
+    d.sym = ASSIM_FACES[t.sides][d.value - 1];
+    d.kept = false;
   }
-  if (consumed !== expr.length || terms.length === 0) throw new DiceError(`N\xE3o entendi "${expression}"`);
+  [...dice].sort((x, y) => symScore(y.sym) - symScore(x.sym)).slice(0, keep).forEach((d) => d.kept = true);
+  return recountAssim({
+    id: newId(),
+    expression: `as${inst}${apt ? `+${apt}` : ""}${rule.keep > 1 ? `m${rule.keep}` : ""}${assimilated ? "!" : ""}`,
+    label: label ?? (assimilated ? "Rolagem Assimilada" : void 0),
+    total: 0,
+    terms,
+    system: "assim",
+    at: Date.now()
+  });
+}
+
+// src/lib/dice/ordem.ts
+function applyOp2(expr, label, terms, dt) {
+  const all = terms.filter((t) => t.kind === "dice" && t.sign === 1).flatMap((t) => t.dice.filter((d) => !d.rerolled));
+  if (all.length > 4) throw new DiceError("Ordem 2 permite no m\xE1ximo 4 dados por teste");
+  if (all.length > 3) {
+    const lowest = all.reduce((lo, d) => d.value < lo.value ? d : lo, all[0]);
+    lowest.kept = false;
+    for (const t of terms) if (t.kind === "dice") t.subtotal = t.dice.filter((d) => d.kept).reduce((s, d) => s + d.value, 0);
+  }
   const total = terms.reduce((s, t) => s + t.sign * t.subtotal, 0);
-  const d20Kept = terms.filter((t) => t.kind === "dice" && t.sides === 20 && !t.fudge).flatMap((t) => t.dice.filter((d) => d.kept));
-  const natural = d20Kept.length === 1 ? d20Kept[0].value : void 0;
-  if (rule?.kind === "op2") return applyOp2(expr, label, terms, rule.dt);
+  const values = all.map((d) => d.value);
+  const kept = all.filter((d) => d.kept).map((d) => d.value);
+  const crit = values.some((v) => v >= 6 && values.filter((x) => x === v).length >= 2);
+  const fumble = values.length > 0 && values.every((v) => v === 1);
+  const pass = crit || !fumble && total >= dt;
+  const ra = Math.max(...kept);
+  const rb = Math.min(...kept);
   return {
-    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    id: newId(),
     expression: expr,
     label,
+    note: `DT ${dt}: ${pass ? "passou" : "falhou"} \xB7 RA ${ra} \xB7 RB ${rb}`,
     total,
     terms,
-    natural,
-    crit: natural === 20,
-    fumble: natural === 1,
+    crit,
+    fumble,
+    critText: "SUCESSO CR\xCDTICO",
+    fumbleText: "FALHA CR\xCDTICA \xB7 ROLE 1D8 NA TABELA",
     at: Date.now()
   };
 }
-const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+// src/lib/dice/lobisomem.ts
 function scoreW5(r) {
   const term = r.terms[0];
   const live = term.dice.filter((d) => !d.rerolled);
@@ -217,83 +253,57 @@ function applyW5Rage(label) {
     at: Date.now()
   };
 }
-const ASSIM_FACES = {
-  6: ["", "", "p", "p", "ap", "s"],
-  10: ["", "", "p", "p", "ap", "s", "ss", "sa", "sap", "ssp"],
-  12: ["", "", "p", "p", "ap", "s", "ss", "sa", "sap", "ssp", "saap", "pp"]
-};
-const symCount = (sym, c) => [...sym].filter((x) => x === c).length;
-const symScore = (sym) => symCount(sym, "s") * 100 - symCount(sym, "p") * 10 + symCount(sym, "a");
-function recountAssim(r) {
-  const kept = r.terms.flatMap((t) => t.dice.filter((d) => d.kept));
-  const all = kept.map((d) => d.sym ?? "").join("");
-  const s = symCount(all, "s");
-  const a = symCount(all, "a");
-  const p = symCount(all, "p");
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  const parts = [s && plural(s, "sucesso", "sucessos"), a && plural(a, "adapta\xE7\xE3o", "adapta\xE7\xF5es"), p && plural(p, "press\xE3o", "press\xF5es")].filter(Boolean);
-  for (const t of r.terms) t.subtotal = t.dice.filter((d) => d.kept).reduce((n, d) => n + symCount(d.sym ?? "", "s"), 0);
-  return { ...r, terms: [...r.terms], total: s, note: `Manteve ${kept.length} ${kept.length === 1 ? "dado" : "dados"}: ${parts.length ? parts.join(" \xB7 ") : "nada"}` };
+
+// src/lib/dice.ts
+function systemNotation(expr) {
+  let m = /^(\d+)w(\d*)(?:dif(\d+))?$/i.exec(expr);
+  if (m) return { kind: "w5", rage: m[2] ? parseInt(m[2], 10) : 0, dif: m[3] ? parseInt(m[3], 10) : 0 };
+  if (/^f[uú]ria$/i.test(expr)) return { kind: "w5rage" };
+  m = /^as(\d+)(?:\+(\d+))?(?:m(\d+))?(!)?$/i.exec(expr);
+  if (m) return { kind: "assim", inst: parseInt(m[1], 10), apt: m[2] ? parseInt(m[2], 10) : 0, keep: m[3] ? parseInt(m[3], 10) : 1, assimilated: !!m[4] };
+  return null;
 }
-function applyAssim(expr, label, rule) {
-  const { inst, apt, assimilated } = rule;
-  if (inst < 1 || inst > 10 || apt < 0 || apt > 10) throw new DiceError("Instinto de 1 a 10 e Aptid\xE3o de 0 a 10");
-  const terms = assimilated ? [rollTerm(`${inst + apt}d12`, 1)] : [rollTerm(`${inst}d6`, 1), ...apt ? [rollTerm(`${apt}d10`, 1)] : []];
-  const dice = terms.flatMap((t) => t.dice);
-  const keep = Math.max(1, Math.min(rule.keep + (assimilated ? 1 : 0), dice.length));
-  for (const t of terms) for (const d of t.dice) {
-    d.sym = ASSIM_FACES[t.sides][d.value - 1];
-    d.kept = false;
+function roll(expression, label, rule) {
+  const expr = normalize(expression);
+  const sysRule = rule ?? systemNotation(expr);
+  if (sysRule?.kind === "w5") return applyW5(expr, label, sysRule);
+  if (sysRule?.kind === "w5rage") return applyW5Rage(label);
+  if (sysRule?.kind === "assim") return applyAssim(expr, label, sysRule);
+  if (!expr) throw new DiceError("Digite uma rolagem, como 1d20+5");
+  if (expr.length > 200) throw new DiceError("Express\xE3o longa demais");
+  const terms = [];
+  const re = /([+-]?)([^+-]+)/g;
+  let m;
+  let consumed = 0;
+  while (m = re.exec(expr)) {
+    consumed += m[0].length;
+    terms.push(rollTerm(m[2], m[1] === "-" ? -1 : 1));
   }
-  [...dice].sort((x, y) => symScore(y.sym) - symScore(x.sym)).slice(0, keep).forEach((d) => d.kept = true);
-  return recountAssim({
-    id: newId(),
-    expression: `as${inst}${apt ? `+${apt}` : ""}${rule.keep > 1 ? `m${rule.keep}` : ""}${assimilated ? "!" : ""}`,
-    label: label ?? (assimilated ? "Rolagem Assimilada" : void 0),
-    total: 0,
-    terms,
-    system: "assim",
-    at: Date.now()
-  });
-}
-function applyOp2(expr, label, terms, dt) {
-  const all = terms.filter((t) => t.kind === "dice" && t.sign === 1).flatMap((t) => t.dice.filter((d) => !d.rerolled));
-  if (all.length > 4) throw new DiceError("Ordem 2 permite no m\xE1ximo 4 dados por teste");
-  if (all.length > 3) {
-    const lowest = all.reduce((lo, d) => d.value < lo.value ? d : lo, all[0]);
-    lowest.kept = false;
-    for (const t of terms) if (t.kind === "dice") t.subtotal = t.dice.filter((d) => d.kept).reduce((s, d) => s + d.value, 0);
-  }
+  if (consumed !== expr.length || terms.length === 0) throw new DiceError(`N\xE3o entendi "${expression}"`);
   const total = terms.reduce((s, t) => s + t.sign * t.subtotal, 0);
-  const values = all.map((d) => d.value);
-  const kept = all.filter((d) => d.kept).map((d) => d.value);
-  const crit = values.some((v) => v >= 6 && values.filter((x) => x === v).length >= 2);
-  const fumble = values.length > 0 && values.every((v) => v === 1);
-  const pass = crit || !fumble && total >= dt;
-  const ra = Math.max(...kept);
-  const rb = Math.min(...kept);
+  const d20Kept = terms.filter((t) => t.kind === "dice" && t.sides === 20 && !t.fudge).flatMap((t) => t.dice.filter((d) => d.kept));
+  const natural = d20Kept.length === 1 ? d20Kept[0].value : void 0;
+  if (rule?.kind === "op2") return applyOp2(expr, label, terms, rule.dt);
   return {
-    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    id: newId(),
     expression: expr,
     label,
-    note: `DT ${dt}: ${pass ? "passou" : "falhou"} \xB7 RA ${ra} \xB7 RB ${rb}`,
     total,
     terms,
-    crit,
-    fumble,
-    critText: "SUCESSO CR\xCDTICO",
-    fumbleText: "FALHA CR\xCDTICA \xB7 ROLE 1D8 NA TABELA",
+    natural,
+    crit: natural === 20,
+    fumble: natural === 1,
     at: Date.now()
   };
 }
-const REPEAT_RE = /^(\d+)\s*[x#]\s*(.+)$/i;
-const MAX_REPEAT = 20;
+var REPEAT_RE = /^(\d+)\s*[x#]\s*(.+)$/i;
+var MAX_REPEAT = 20;
 function rollMany(expression, label, rule) {
   const m = REPEAT_RE.exec(expression.trim());
   if (!m) return [roll(expression, label, rule)];
   const n = parseInt(m[1], 10);
   if (n < 1 || n > MAX_REPEAT) throw new DiceError(`Repita de 1 a ${MAX_REPEAT} vezes`);
-  const batch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const batch = newId();
   return Array.from({ length: n }, (_, i) => ({ ...roll(m[2], label, rule), batch, index: i + 1, of: n }));
 }
 function isRollable(expr) {
@@ -318,11 +328,14 @@ export {
   MAX_REPEAT,
   d20Plus,
   isRollable,
+  newId,
   normalize,
+  randInt,
   recountAssim,
   rerollW5,
   roll,
   rollMany,
+  rollTerm,
   signed,
   w5Rerollable
 };
