@@ -26,6 +26,7 @@ import {
 } from "@discordjs/voice";
 import { ActivityType, Client, Events, GatewayIntentBits } from "discord.js";
 import ffmpegPath from "ffmpeg-static";
+import { DiceError, rollMany } from "./dados.js";
 
 const TOKEN = process.env.DISCORD_TOKEN?.trim();
 const MESTRE = process.env.MESTRE_ID?.trim() || "390612539043741696";
@@ -58,6 +59,13 @@ const FALAS = {
   nadaTocando: "Perdão, Mestre, mas eu não estou tocando nada.",
   linkRuim: "Perdão, Mestre, mas preciso de um link do YouTube ou do nome de um arquivo.",
   desconhecidoMestre: "Perdão, Mestre, mas eu não conheço esse comando. Use **>help** e eu te lembro do que sei fazer.",
+  dadoRuimMestre: "Perdão, Mestre, não entendi essa rolagem",
+  dadoRuimOutro: ["Nem rolar dado você sabe? Tipo `>r 1d20+3`.", "Isso aí não é dado, é desespero. Tenta `>r 1d20`."],
+  critMestre: ["Um crítico digno do senhor, Mestre.", "Os dados se curvam ao senhor, Mestre."],
+  falhaMestre: ["Os dados acordaram de mau humor, Mestre.", "Perdão pelos dados, Mestre. Eles serão punidos."],
+  critOutro: ["Até relógio parado acerta duas vezes por dia.", "Sorte. Não se acostuma.", "Aproveita, porque não vai acontecer de novo."],
+  falhaOutro: ["Nem os dados acreditam em você.", "Clássico. Previsível.", "Os dados só confirmaram o que todo mundo já sabia."],
+  rolouOutro: ["Rolou. Parabéns, você sabe apertar enter.", "Medíocre, como esperado.", "Hm.", "Tanto faz, sinceramente."],
   desconhecidoOutro: [
     "Quer me pedir as coisas e nem sabe como. Usa **>help** e deixa de ser burro.",
     "Esse comando só existe na sua cabeça. **>help**, anda.",
@@ -73,12 +81,17 @@ const HELP_MESTRE = [
   "`>pause` · `>resume` · `>stop` controlo o que está tocando",
   "`>volume <0-100>` ajusto o volume",
   "`>tocando` digo o que está tocando",
+  "`>r <dados> [nome]` rolo dados aqui, como `>r 2d20kh1+5 ataque` ou `>r 6x4d6dl1`",
+  "  Lobisomem: `>r 7w2dif3` (7 dados, 2 de Fúria, dificuldade 3) e `>r furia`",
+  "  Assimilação: `>r as3+2` (Instinto 3 + Aptidão 2), `as3+2m2` mantém 2, `as3+2!` age por Instinto",
   "Pelo Crimson Dawn, a aba Trilhas me controla direto, com saída **Discord**.",
 ].join("\n");
 
 const HELP_OUTROS = [
   "**O que eu faço:** obedeço o Mestre. Só isso.",
   "`>help` mostra essa bagaça aqui.",
+  "`>r 1d20+5` rolo seus dados. Pelo menos isso eu deixo.",
+  "Lobisomem: `>r 7w2dif3`. Assimilação: `>r as3+2` (e `!` no fim para agir por Instinto). Se nem isso você entender, desista.",
   "Música, canal de voz e o resto? Pede pro Mestre. Se ele quiser, eu toco. Se você pedir, eu ignoro.",
 ].join("\n");
 
@@ -440,6 +453,102 @@ async function requireYtdlp(tracks) {
 
 // ─────────────────────────── Discord ───────────────────────────
 
+// ─────────────────────────── Dados ───────────────────────────
+//
+// A notação vem de dados.js, gerado a partir do rolador do Crimson Dawn, então o painel e o
+// Discord entendem as mesmas rolagens.
+
+const COR = { normal: 0x9b111e, crit: 0xdc143c, falha: 0x4a4446 };
+const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+const SIMBOLO = { s: "✦", a: "⟳", p: "▲" };
+
+function dieText(t, d) {
+  if (typeof d.sym === "string") {
+    const face = d.sym ? [...d.sym].map((c) => SIMBOLO[c] ?? "?").join("") : "·";
+    return d.kept ? `**${face}**` : face;
+  }
+  const v = t.fudge ? (d.value > 0 ? "+" : d.value < 0 ? "−" : "0") : String(num(d.value));
+  const txt = `${v}${d.exploded ? "!" : ""}`;
+  if (d.rerolled || !d.kept) return `~~${txt}~~`;
+  const marked = d.rage ? `__${txt}__` : txt;
+  if (t.count ? d.success : t.sides === 20 && d.value === 20) return `**${marked}**`;
+  return marked;
+}
+
+/** "[~~3~~, **18**] + 5" */
+function breakdown(r) {
+  const terms = Array.isArray(r.terms) ? r.terms.slice(0, 20) : [];
+  const out = terms
+    .map((t, i) => {
+      const sign = num(t.sign) < 0 ? " − " : i > 0 ? " + " : "";
+      if (t.kind === "flat") return `${sign}${num(t.subtotal)}`;
+      const dice = Array.isArray(t.dice) ? t.dice.slice(0, 60).map((d) => dieText(t, d)).join(", ") : "";
+      return `${sign}[${dice}]${t.count && r.system !== "w5" ? ` = ${num(t.subtotal)} suc.` : ""}`;
+    })
+    .join("");
+  return cut(out, 900);
+}
+
+const sucessos = (r) => r.system === "assim" || (r.expression !== "furia" && Array.isArray(r.terms) && r.terms.some((t) => t.count));
+
+/** Embed de uma rolagem, ou de um lote de rolagens repetidas. */
+function rollEmbed(rolls, quem) {
+  const first = rolls[0];
+  const label = typeof first.label === "string" ? first.label : "";
+  const expr = cut(String(first.expression ?? ""), 200);
+  if (rolls.length === 1) {
+    const r = first;
+    const lines = [`# ${num(r.total)}${sucessos(r) ? (num(r.total) === 1 ? " sucesso" : " sucessos") : ""}`, `\`${expr}\` ${breakdown(r)}`];
+    if (r.note) lines.push(`*${cut(String(r.note), 300)}*`);
+    if (r.system === "assim") lines.push("-# ✦ sucesso · ⟳ adaptação · ▲ pressão · em negrito, o que foi mantido");
+    if (r.system === "w5" && r.terms?.[0]?.dice?.some((d) => d.rage) && r.expression !== "furia") lines.push("-# sublinhados: dados de Fúria");
+    if (r.crit) lines.push(`**${cut(String(r.critText ?? "CRÍTICO NATURAL"), 80)}**`);
+    if (r.fumble) lines.push(`**${cut(String(r.fumbleText ?? "FALHA NATURAL"), 80)}**`);
+    return {
+      color: r.crit ? COR.crit : r.fumble ? COR.falha : COR.normal,
+      author: { name: quem },
+      title: label ? cut(label, 250) : undefined,
+      description: lines.join("\n"),
+      footer: { text: "Crimson Dawn" },
+    };
+  }
+  const soma = rolls.reduce((s, r) => s + num(r.total), 0);
+  const lines = rolls.map((r) => `**${num(r.total)}** · ${breakdown(r)}${r.crit ? " ✦" : ""}`);
+  lines.push(`soma **${soma}**`);
+  return {
+    color: COR.normal,
+    author: { name: quem },
+    title: cut(`${label ? `${label} · ` : ""}${rolls.length}× ${expr}`, 250),
+    description: cut(lines.join("\n"), 4000),
+    footer: { text: "Crimson Dawn" },
+  };
+}
+
+/** Lê ">r 1d20 + 5 ataque": o maior começo que for uma rolagem válida vira a expressão; o resto, o nome. */
+function rollFromText(text) {
+  const words = text.split(/\s+/).filter(Boolean);
+  let erro = null;
+  for (let i = words.length; i > 0; i--) {
+    try {
+      const rolls = rollMany(words.slice(0, i).join(""), words.slice(i).join(" ") || undefined);
+      return { rolls };
+    } catch (e) {
+      if (!(e instanceof DiceError)) throw e;
+      if (i === 1 || !erro) erro = e.message;
+    }
+  }
+  return { erro: erro ?? "Faltou a rolagem" };
+}
+
+async function canalDeTexto(id) {
+  const ch = await client.channels.fetch(String(id)).catch(() => null);
+  if (!ch || !ch.guild || !ch.isTextBased() || ch.isVoiceBased()) return null;
+  const perms = ch.permissionsFor(client.user);
+  return perms?.has(["ViewChannel", "SendMessages", "EmbedLinks"]) ? ch : null;
+}
+
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent],
 });
@@ -464,6 +573,20 @@ client.on(Events.MessageCreate, async (msg) => {
   const comando = (cmd ?? "").toLowerCase();
 
   if (comando === "help") return void msg.reply(mestre ? HELP_MESTRE : HELP_OUTROS);
+
+  if (["r", "roll", "rolar"].includes(comando)) {
+    const { rolls, erro } = rollFromText(arg);
+    if (!rolls) return void msg.reply(mestre ? `${FALAS.dadoRuimMestre}: ${erro}.` : pick(FALAS.dadoRuimOutro));
+    const quem = msg.member?.displayName ?? msg.author.username;
+    const r = rolls[0];
+    const fala =
+      rolls.length > 1
+        ? mestre ? undefined : pick(FALAS.rolouOutro)
+        : r.crit ? pick(mestre ? FALAS.critMestre : FALAS.critOutro)
+          : r.fumble ? pick(mestre ? FALAS.falhaMestre : FALAS.falhaOutro)
+            : !mestre && Math.random() < 0.35 ? pick(FALAS.rolouOutro) : undefined;
+    return void msg.reply({ content: fala, embeds: [rollEmbed(rolls, quem)], allowedMentions: { parse: [], repliedUser: false } });
+  }
 
   const deVoz = ["join", "leave", "play", "next", "pause", "resume", "stop", "volume", "tocando"];
   if (deVoz.includes(comando) && !mestre) return void msg.reply(pick(FALAS.semPermissao));
@@ -554,6 +677,32 @@ async function ensureVoice() {
 
 const routes = {
   "GET /status": async () => status(),
+  /** Canais de texto onde a Phinx pode escrever, nos servidores em que o Mestre está. */
+  "GET /channels": async () => {
+    if (!client.isReady()) throw Object.assign(new Error("Ainda estou acordando."), { code: 503 });
+    const channels = [];
+    for (const guild of client.guilds.cache.values()) {
+      const mestreAqui = await guild.members.fetch(MESTRE).then(() => true, () => false);
+      if (!mestreAqui) continue;
+      const me = guild.members.me;
+      const list = [...guild.channels.cache.values()]
+        .filter((c) => c.isTextBased() && !c.isThread() && !c.isVoiceBased())
+        .filter((c) => me && c.permissionsFor(me)?.has(["ViewChannel", "SendMessages", "EmbedLinks"]))
+        .sort((a, b) => a.rawPosition - b.rawPosition);
+      for (const c of list) channels.push({ id: c.id, name: c.name, guild: guild.name });
+    }
+    return { channels };
+  },
+  /** Mostra rolagens do painel num canal. */
+  "POST /roll": async (b) => {
+    if (!client.isReady()) throw Object.assign(new Error("Ainda estou acordando."), { code: 503 });
+    const rolls = Array.isArray(b.rolls) ? b.rolls.filter((r) => r && typeof r === "object").slice(0, 20) : [];
+    if (!rolls.length) throw Object.assign(new Error("Nenhuma rolagem para mostrar."), { code: 400 });
+    const ch = await canalDeTexto(b.channelId);
+    if (!ch) throw Object.assign(new Error("Não posso escrever nesse canal. Confira se ele existe e se tenho permissão de enviar mensagens e links."), { code: 403 });
+    await ch.send({ embeds: [rollEmbed(rolls, "O Mestre rolou")], allowedMentions: { parse: [] } });
+    return { sent: rolls.length };
+  },
   "POST /join": async () => {
     if (!client.isReady()) throw Object.assign(new Error("Ainda estou acordando."), { code: 503 });
     await ensureVoice();
@@ -658,4 +807,4 @@ const shutdown = async () => {
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
-export { Mixer, Source, playlist, playTrack, advance };
+export { Mixer, Source, playlist, playTrack, advance, rollEmbed, rollFromText };

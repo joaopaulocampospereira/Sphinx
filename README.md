@@ -21,6 +21,12 @@ Deixe a Phinx rodando e, na aba **Trilhas** do painel, troque a saída para **Di
 - Spotify só toca no computador (o Spotify não permite transmitir pelo bot).
 - O painel manda a playlist inteira. A Phinx troca de música com crossfade, respeita início, fim e trecho em loop de cada trilha, e segue sozinha para a próxima.
 
+### Rolagens no Discord
+
+Na **Mesa de dados** do painel, troque para **Discord** e escolha o canal. As rolagens aparecem lá num cartão. O olho liga a rolagem secreta. A Phinx precisa de permissão para **ver o canal**, **enviar mensagens** e **inserir links** nele.
+
+O arquivo `dados.js` é gerado a partir do rolador do Crimson Dawn (o comando está na primeira linha dele). Não edite à mão.
+
 A ponte com o painel fica em `http://127.0.0.1:3131` e só aceita conexões do próprio PC. Se quiser uma senha, preencha `PHINX_KEY` aqui e no `.env.local` do Crimson Dawn.
 
 ## Comandos (prefixo `>`)
@@ -36,4 +42,5 @@ Só o Mestre (`MESTRE_ID`) controla a voz. Qualquer outro leva patada.
 | `>pause` / `>resume` / `>stop` | Controla o que está tocando |
 | `>volume <0-100>` | Ajusta o volume |
 | `>tocando` | Diz o que está tocando |
+| `>r <dados> [nome]` | Rola dados no canal, como `>r 2d20kh1+5 ataque` ou `>r 6x4d6dl1`. Lobisomem: `>r 7w2dif3`, `>r furia`. Assimilação: `>r as3+2`, `>r as3+2!`. Qualquer um pode (`>roll` e `>rolar` também) |
 | `ping`, `marco`, `bumerangue` | As brincadeiras de sempre |
