@@ -1,7 +1,7 @@
 {
   "name": "phinx",
   "version": "2.0.0",
-  "description": "Phinx, a bot ácida do Mestre. Toca as trilhas do Crimson Dawn no Discord.",
+  "description": "Phinx, a bot do Mestre. Toca as trilhas do Crimson Dawn no Discord.",
   "type": "module",
   "main": "phinx.js",
   "scripts": {

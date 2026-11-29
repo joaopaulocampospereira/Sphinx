@@ -1,6 +1,6 @@
 # Phinx
 
-A bot ácida do Mestre, agora em discord.js 14. Toca as trilhas do **Crimson Dawn** no canal de voz e responde no chat com o tom de sempre: educada com o Mestre, ácida com todo o resto.
+A bot do Mestre, em discord.js 14. Toca as trilhas do **Crimson Dawn** no canal de voz e responde no chat: educada e próxima com o Mestre, seca e estritamente profissional com todo o resto.
 
 ## Primeira vez
 
@@ -29,9 +29,20 @@ O arquivo `dados.js` é gerado a partir do rolador do Crimson Dawn (o comando es
 
 A ponte com o painel fica em `http://127.0.0.1:3131` e só aceita conexões do próprio PC. Se quiser uma senha, preencha `PHINX_KEY` aqui e no `.env.local` do Crimson Dawn.
 
+## Contas do painel
+
+Cada pessoa com conta no Crimson Dawn pode ligar o próprio Discord a ela: no painel, menu da conta, **Vincular ao Discord** gera um código de 6 letras que vale 10 minutos. No Discord, mande `>vincular CÓDIGO` em qualquer canal onde a Phinx esteja (ela apaga a mensagem, se tiver permissão de gerenciar mensagens).
+
+A partir daí a Phinx sabe de qual conta vem cada comando:
+
+- No chat, as rolagens levam o nome da conta no rodapé, e os comandos de voz ficam liberados para quem tem conta vinculada.
+- Pelo painel, as rolagens enviadas ao Discord saem com o nome da conta, a lista de canais mostra os servidores dessa pessoa, e o "chamar" entra no canal de voz dela.
+
+A Phinx lê as contas em `PAINEL_URL` (padrão `http://127.0.0.1:3000`). Se o painel usar outra porta, ajuste no `.env`. Com `PHINX_KEY` preenchida aqui e no Crimson Dawn, o painel só entrega as contas para quem souber a senha; sem ela, só para pedidos do próprio PC.
+
 ## Comandos (prefixo `>`)
 
-Só o Mestre (`MESTRE_ID`) controla a voz. Qualquer outro leva patada.
+O Mestre (`MESTRE_ID`) manda em tudo e recebe o tratamento de sempre. Quem tem conta vinculada também usa a voz, com respostas secas e profissionais. Sem conta vinculada, só dados, `>help`, `>conta` e `>vincular`.
 
 | Comando | O que faz |
 | --- | --- |
@@ -43,6 +54,8 @@ Só o Mestre (`MESTRE_ID`) controla a voz. Qualquer outro leva patada.
 | `>volume <0-100>` | Ajusta o volume |
 | `>tocando` | Diz o que está tocando |
 | `>r <dados> [nome]` | Rola dados no canal, como `>r 2d20kh1+5 ataque` ou `>r 6x4d6dl1`. Lobisomem: `>r 7w2dif3`, `>r furia`. Assimilação: `>r as3+2`, `>r as3+2!`. Qualquer um pode (`>roll` e `>rolar` também) |
+| `>vincular CÓDIGO` | Liga o Discord de quem mandou à conta do painel que gerou o código |
+| `>conta` | Diz a qual conta do painel este Discord está ligado |
 | `ping`, `marco`, `bumerangue` | As brincadeiras de sempre |
 
 ## Onde fica cada coisa
@@ -52,7 +65,8 @@ Só o Mestre (`MESTRE_ID`) controla a voz. Qualquer outro leva patada.
 | Arquivo | O que tem |
 | --- | --- |
 | `config.js` | Variáveis do `.env` |
-| `personalidade.js` | Falas, ajuda e brincadeiras |
+| `personalidade.js` | Falas (do Mestre e formais), ajuda e brincadeiras |
+| `contas.js` | Contas do painel vinculadas ao Discord |
 | `cliente.js` | Cliente do Discord e erro com código HTTP |
 | `audio.js` | ffmpeg/yt-dlp por faixa e o mixer com crossfade |
 | `voz.js` | Canal de voz, playlist e o que está tocando |

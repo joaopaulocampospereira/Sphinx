@@ -1,13 +1,13 @@
 /**
- * Phinx — a bot ácida do Mestre.
+ * Phinx — a bot do Mestre.
  *
  * Duas funções:
- *  1. Responder no Discord com comandos de prefixo ">" (educada com o Mestre, ácida com o resto).
+ *  1. Responder no Discord com comandos de prefixo ">" (educada com o Mestre, seca e profissional com o resto).
  *  2. Tocar a playlist do Crimson Dawn no canal de voz, com crossfade, minutagem e trechos em loop.
  *     O painel fala com ela por uma ponte HTTP que só aceita conexões do próprio PC (127.0.0.1).
  *
  * Código em src/: config, personalidade (falas), audio (ffmpeg e mixer), voz (canal e playlist),
- * rolagens (embeds de dados), comandos (">") e ponte (HTTP com o painel).
+ * rolagens (embeds de dados), contas (contas do painel vinculadas), comandos (">") e ponte (HTTP com o painel).
  *
  * Rodar:  npm install  →  copiar .env.example para .env  →  npm start
  */

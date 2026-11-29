@@ -93,9 +93,10 @@ export function fadeOutAll(seconds = 0.8) {
   for (const s of mixer?.sources ?? []) s.fadeTo(0, seconds);
 }
 
-export function findMestreVoice() {
+/** Canal de voz em que esta pessoa está (o Mestre, se não disser quem). */
+export function findMestreVoice(discordId = MESTRE) {
   for (const g of client.guilds.cache.values()) {
-    const vs = g.voiceStates.cache.get(MESTRE);
+    const vs = g.voiceStates.cache.get(discordId || MESTRE);
     if (vs?.channel) return vs.channel;
   }
   return null;
@@ -130,11 +131,11 @@ export async function leave() {
   currentConnection()?.connection.destroy();
 }
 
-/** Entra no canal do Mestre, se ainda não estiver em nenhum. */
-export async function ensureVoice() {
+/** Entra no canal de quem pediu (ou do Mestre), se ainda não estiver em nenhum. */
+export async function ensureVoice(conta) {
   if (currentConnection()) return;
-  const ch = findMestreVoice();
-  if (!ch) throw erro("Entre num canal de voz primeiro, Mestre. Eu vou atrás.", 409);
+  const ch = (conta?.discordId && findMestreVoice(conta.discordId)) || findMestreVoice();
+  if (!ch) throw erro(conta && !conta.mestre ? "Entre em um canal de voz primeiro." : "Entre num canal de voz primeiro, Mestre. Eu vou atrás.", 409);
   await join(ch);
 }
 

@@ -3,12 +3,13 @@ import http from "node:http";
 import { AudioPlayerStatus } from "@discordjs/voice";
 import { client, erro, exigirPronta } from "./cliente.js";
 import { KEY, MESTRE, PORT } from "./config.js";
+import { contaDoPedido } from "./contas.js";
 import { canalDeTexto, rollEmbed } from "./rolagens.js";
 import { advance, cleanTrack, currentConnection, currentSource, ensureVoice, fadeOutAll, findMestreVoice, leave, player, playlist, playTrack, requireYtdlp, ytdlpStatus } from "./voz.js";
 
-function status() {
+function status(conta) {
   const conn = currentConnection();
-  const mv = client.isReady() ? findMestreVoice() : null;
+  const mv = client.isReady() ? (conta?.discordId && findMestreVoice(conta.discordId)) || findMestreVoice() : null;
   const ch = conn ? conn.guild.channels.cache.get(conn.connection.joinConfig.channelId) : null;
   const s = currentSource();
   return {
@@ -23,13 +24,13 @@ function status() {
 }
 
 const routes = {
-  "GET /status": async () => status(),
-  /** Canais de texto onde a Phinx pode escrever, nos servidores em que o Mestre está. */
-  "GET /channels": async () => {
+  "GET /status": async (_b, conta) => status(conta),
+  /** Canais de texto onde a Phinx pode escrever, nos servidores de quem pediu (ou do Mestre, sem Discord vinculado). */
+  "GET /channels": async (_b, conta) => {
     exigirPronta();
     const channels = [];
     for (const guild of client.guilds.cache.values()) {
-      const mestreAqui = await guild.members.fetch(MESTRE).then(() => true, () => false);
+      const mestreAqui = await guild.members.fetch(conta.discordId || MESTRE).then(() => true, () => false);
       if (!mestreAqui) continue;
       const me = guild.members.me;
       const list = [...guild.channels.cache.values()]
@@ -41,26 +42,27 @@ const routes = {
     return { channels };
   },
   /** Mostra rolagens do painel num canal. */
-  "POST /roll": async (b) => {
+  "POST /roll": async (b, conta) => {
     exigirPronta();
     const rolls = Array.isArray(b.rolls) ? b.rolls.filter((r) => r && typeof r === "object").slice(0, 20) : [];
     if (!rolls.length) throw erro("Nenhuma rolagem para mostrar.", 400);
     const ch = await canalDeTexto(b.channelId);
     if (!ch) throw erro("Não posso escrever nesse canal. Confira se ele existe e se tenho permissão de enviar mensagens e links.", 403);
-    await ch.send({ embeds: [rollEmbed(rolls, "O Mestre rolou")], allowedMentions: { parse: [] } });
+    const quem = conta.mestre ? "O Mestre rolou" : `${conta.nome} rolou`;
+    await ch.send({ embeds: [rollEmbed(rolls, quem, conta.mestre ? null : conta.nome)], allowedMentions: { parse: [] } });
     return { sent: rolls.length };
   },
-  "POST /join": async () => {
+  "POST /join": async (_b, conta) => {
     exigirPronta();
-    await ensureVoice();
-    return status();
+    await ensureVoice(conta);
+    return status(conta);
   },
-  "POST /leave": async () => {
+  "POST /leave": async (_b, conta) => {
     await leave();
-    return status();
+    return status(conta);
   },
   /** Recebe a playlist inteira. Com "play", troca para essa faixa com crossfade. */
-  "POST /queue": async (b) => {
+  "POST /queue": async (b, conta) => {
     if (b.fade !== undefined) playlist.fade = Math.max(0, Math.min(10, Number(b.fade) || 0));
     if (b.repeatList !== undefined) playlist.repeatList = !!b.repeatList;
     const raw = Array.isArray(b.tracks) ? b.tracks.slice(0, 200) : [];
@@ -85,19 +87,19 @@ const routes = {
       if (!t) throw erro("Essa faixa não está na playlist.", 400);
       exigirPronta();
       await requireYtdlp([t]);
-      await ensureVoice();
+      await ensureVoice(conta);
       playTrack(t);
     }
-    return status();
+    return status(conta);
   },
-  "POST /next": async () => (advance(1), status()),
-  "POST /stop": async () => (fadeOutAll(), status()),
-  "POST /pause": async () => (player.pause(), status()),
-  "POST /resume": async () => (player.unpause(), status()),
-  "POST /volume": async (b) => {
+  "POST /next": async (_b, conta) => (advance(1), status(conta)),
+  "POST /stop": async (_b, conta) => (fadeOutAll(), status(conta)),
+  "POST /pause": async (_b, conta) => (player.pause(), status(conta)),
+  "POST /resume": async (_b, conta) => (player.unpause(), status(conta)),
+  "POST /volume": async (b, conta) => {
     const s = currentSource();
     if (s) s.vol = Math.max(0, Math.min(100, Number(b.volume) || 0)) / 100;
-    return status();
+    return status(conta);
   },
 };
 
@@ -124,10 +126,11 @@ const server = http.createServer(async (req, res) => {
       return send(400, { error: "JSON inválido" });
     }
   }
+  const conta = contaDoPedido(req);
   try {
-    send(200, { ok: true, ...(await route(body)) });
+    send(200, { ok: true, ...(await route(body, conta)) });
   } catch (e) {
-    send(e.code && e.code >= 400 && e.code < 600 ? e.code : 500, { error: e.message ?? "Erro", ...status() });
+    send(e.code && e.code >= 400 && e.code < 600 ? e.code : 500, { error: e.message ?? "Erro", ...status(conta) });
   }
 });
 

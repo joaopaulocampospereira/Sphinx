@@ -1,67 +1,82 @@
-// Comandos de prefixo ">" no Discord. Rolar dados é livre; voz e música só para o Mestre.
+// Comandos de prefixo ">" no Discord. Rolar dados é livre; voz e música pedem uma conta do painel vinculada.
 import { YT_RE } from "./audio.js";
 import { PREFIX } from "./config.js";
-import { FALAS, HELP_MESTRE, HELP_OUTROS, isMestre, JOGOS, pick } from "./personalidade.js";
+import { contaDe, vincular } from "./contas.js";
+import { falas, HELP_MESTRE, HELP_OUTROS, isMestre, JOGOS, JOGOS_FORMAL, pick } from "./personalidade.js";
 import { rollEmbed, rollFromText } from "./rolagens.js";
 import { advance, cleanTrack, currentConnection, currentSource, fadeOutAll, join, leave, player, playlist, playTrack, requireYtdlp } from "./voz.js";
 
 const VOZ = ["join", "leave", "play", "next", "pause", "resume", "stop", "volume", "tocando"];
+const quieto = { allowedMentions: { parse: [], repliedUser: false } };
 
 export async function onMessage(msg) {
   if (msg.author.bot) return;
   const mestre = isMestre(msg.author.id);
+  const f = falas(mestre);
   const texto = msg.content.trim();
+  const jogo = texto.toLowerCase();
 
-  if (JOGOS[texto.toLowerCase()]) return void msg.reply(mestre ? JOGOS[texto.toLowerCase()] : pick(FALAS.naoBrinco));
+  if (JOGOS[jogo]) return void msg.reply(mestre ? JOGOS[jogo] : JOGOS_FORMAL[jogo]);
   if (!texto.startsWith(PREFIX)) return;
 
   const [cmd, ...rest] = texto.slice(PREFIX.length).trim().split(/\s+/);
   const arg = rest.join(" ");
   const comando = (cmd ?? "").toLowerCase();
+  const reply = (content) => msg.reply({ content, ...quieto });
 
-  if (comando === "help") return void msg.reply(mestre ? HELP_MESTRE : HELP_OUTROS);
+  if (comando === "help") return void reply(mestre ? HELP_MESTRE : HELP_OUTROS);
+
+  if (comando === "vincular") {
+    if (!/^[a-z0-9]{6}$/i.test(arg)) return void reply(f.vinculoUso);
+    // o código é de uso único; apaga a mensagem para ninguém copiar, se tiver permissão
+    msg.delete().catch(() => {});
+    try {
+      const nome = await vincular(arg.toUpperCase(), msg.author.id);
+      return void msg.channel.send({ content: `<@${msg.author.id}> ${f.vinculado(nome)}`, allowedMentions: { users: [msg.author.id] } });
+    } catch (e) {
+      return void msg.channel.send({ content: `<@${msg.author.id}> ${f.vinculoRuim(e.message)}`, allowedMentions: { users: [msg.author.id] } });
+    }
+  }
+
+  const conta = await contaDe(msg.author.id);
+  if (comando === "conta") return void reply(f.conta(conta));
 
   if (["r", "roll", "rolar"].includes(comando)) {
     const { rolls, erro } = rollFromText(arg);
-    if (!rolls) return void msg.reply(mestre ? `${FALAS.dadoRuimMestre}: ${erro}.` : pick(FALAS.dadoRuimOutro));
+    if (!rolls) return void reply(f.dadoRuim(erro));
     const quem = msg.member?.displayName ?? msg.author.username;
     const r = rolls[0];
-    const fala =
-      rolls.length > 1
-        ? mestre ? undefined : pick(FALAS.rolouOutro)
-        : r.crit ? pick(mestre ? FALAS.critMestre : FALAS.critOutro)
-          : r.fumble ? pick(mestre ? FALAS.falhaMestre : FALAS.falhaOutro)
-            : !mestre && Math.random() < 0.35 ? pick(FALAS.rolouOutro) : undefined;
-    return void msg.reply({ content: fala, embeds: [rollEmbed(rolls, quem)], allowedMentions: { parse: [], repliedUser: false } });
+    const fala = rolls.length === 1 ? (r.crit ? pick(f.crit) : r.fumble ? pick(f.falha) : undefined) : undefined;
+    return void msg.reply({ content: fala, embeds: [rollEmbed(rolls, quem, conta)], ...quieto });
   }
 
-  if (VOZ.includes(comando) && !mestre) return void msg.reply(pick(FALAS.semPermissao));
+  if (VOZ.includes(comando) && !mestre && !conta) return void reply(f.semConta);
 
   try {
     switch (comando) {
       case "join": {
         const ch = msg.member?.voice.channel;
-        if (!ch) return void msg.reply(FALAS.semCanalMestre);
+        if (!ch) return void reply(f.semCanal);
         await join(ch);
-        return void msg.reply(FALAS.entrei);
+        return void reply(f.entrei);
       }
       case "leave": {
-        if (!currentConnection()) return void msg.reply(FALAS.naoEstouMestre);
+        if (!currentConnection()) return void reply(f.naoEstou);
         await leave();
-        return void msg.reply(FALAS.sai);
+        return void reply(f.sai);
       }
       case "play": {
-        if (!YT_RE.test(arg)) return void msg.reply(FALAS.linkRuim);
+        if (!YT_RE.test(arg)) return void reply(f.linkRuim);
         const ch = msg.member?.voice.channel;
         if (!currentConnection()) {
-          if (!ch) return void msg.reply(FALAS.semCanalMestre);
+          if (!ch) return void reply(f.semCanal);
           await join(ch);
         }
         const t = await cleanTrack({ kind: "youtube", ref: arg, title: arg, volume: 80 });
         await requireYtdlp([t]);
         playlist.tracks = [t];
         playTrack(t);
-        return void msg.react("🩸").catch(() => {});
+        return void msg.react(mestre ? "🩸" : "✅").catch(() => {});
       }
       case "next":
         advance(1);
@@ -73,25 +88,26 @@ export async function onMessage(msg) {
         player.unpause();
         return void msg.react("▶️").catch(() => {});
       case "stop":
-        if (!currentSource()) return void msg.reply(FALAS.nadaTocando);
+        if (!currentSource()) return void reply(f.nadaTocando);
         fadeOutAll();
-        return void msg.reply(FALAS.parei);
+        return void reply(f.parei);
       case "volume": {
-        const v = Math.max(0, Math.min(100, Number(arg)));
-        if (!Number.isFinite(v)) return void msg.reply("Um número de 0 a 100, Mestre.");
+        const v = Number(arg);
+        if (!arg || !Number.isFinite(v)) return void reply(f.volumeRuim);
+        const vol = Math.max(0, Math.min(100, v));
         const s = currentSource();
-        if (s) s.vol = v / 100;
-        return void msg.reply(`Volume em ${v}, Mestre.`);
+        if (s) s.vol = vol / 100;
+        return void reply(f.volume(vol));
       }
       case "tocando": {
         const s = currentSource();
-        return void msg.reply(s ? `Tocando **${s.track.title}**, Mestre.` : FALAS.nadaTocando);
+        return void reply(s ? f.tocando(s.track.title) : f.nadaTocando);
       }
       default:
-        return void msg.reply(mestre ? FALAS.desconhecidoMestre : pick(FALAS.desconhecidoOutro));
+        return void reply(f.desconhecido);
     }
   } catch (e) {
     console.error(e);
-    return void msg.reply(mestre ? `Perdão, Mestre, algo deu errado: ${e.message}` : "Quebrei. Culpa sua, com certeza.");
+    return void reply(f.erro(e.message));
   }
 }

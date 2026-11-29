@@ -38,8 +38,10 @@ function breakdown(r) {
 
 const sucessos = (r) => r.system === "assim" || (r.expression !== "furia" && Array.isArray(r.terms) && r.terms.some((t) => t.count));
 
-/** Embed de uma rolagem, ou de um lote de rolagens repetidas. */
-export function rollEmbed(rolls, quem) {
+const rodape = (conta) => ({ text: conta ? `Crimson Dawn · conta ${cut(String(conta), 60)}` : "Crimson Dawn" });
+
+/** Embed de uma rolagem, ou de um lote de rolagens repetidas. "conta" é o nome da conta do painel, se houver. */
+export function rollEmbed(rolls, quem, conta) {
   const first = rolls[0];
   const label = typeof first.label === "string" ? first.label : "";
   const expr = cut(String(first.expression ?? ""), 200);
@@ -56,7 +58,7 @@ export function rollEmbed(rolls, quem) {
       author: { name: quem },
       title: label ? cut(label, 250) : undefined,
       description: lines.join("\n"),
-      footer: { text: "Crimson Dawn" },
+      footer: rodape(conta),
     };
   }
   const soma = rolls.reduce((s, r) => s + num(r.total), 0);
@@ -67,7 +69,7 @@ export function rollEmbed(rolls, quem) {
     author: { name: quem },
     title: cut(`${label ? `${label} · ` : ""}${rolls.length}× ${expr}`, 250),
     description: cut(lines.join("\n"), 4000),
-    footer: { text: "Crimson Dawn" },
+    footer: rodape(conta),
   };
 }
 
