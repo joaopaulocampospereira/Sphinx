@@ -141,6 +141,7 @@ function applyAssim(expr, label, rule) {
     total: 0,
     terms,
     system: "assim",
+    pick: keep,
     at: Date.now()
   });
 }

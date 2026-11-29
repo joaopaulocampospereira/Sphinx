@@ -26,6 +26,8 @@ const MESTRE_FALAS = {
   vinculoUso: "Mestre, use `>vincular CÓDIGO` com o código do menu da conta, no painel.",
   conta: (n) => (n ? `O senhor está como **${n}** no painel, Mestre.` : "Seu Discord ainda não está ligado a nenhuma conta do painel, Mestre."),
   semConta: "",
+  escolhaAlheia: "Perdão, Mestre, mas só quem rolou escolhe esses dados.",
+  escolhaFechada: "Essa rolagem já foi decidida, Mestre.",
 };
 
 const FORMAL = {
@@ -48,6 +50,8 @@ const FORMAL = {
   vinculoRuim: (e) => `Vínculo não realizado: ${e}`,
   vinculoUso: "Uso: `>vincular CÓDIGO`. Gere o código no menu da sua conta, no painel do Crimson Dawn.",
   conta: (n) => (n ? `Discord vinculado à conta **${n}**.` : "Este Discord não está vinculado a nenhuma conta do painel."),
+  escolhaAlheia: "Somente quem rolou pode escolher os dados mantidos.",
+  escolhaFechada: "Esta rolagem já foi encerrada.",
   semConta: "Comandos de voz exigem uma conta do painel vinculada. Gere o código no menu da conta e envie `>vincular CÓDIGO`.",
 };
 
@@ -67,14 +71,14 @@ export const HELP_MESTRE = [
   "`>tocando` digo o que está tocando",
   "`>r <dados> [nome]` rolo dados aqui, como `>r 2d20kh1+5 ataque` ou `>r 6x4d6dl1`",
   "  Lobisomem: `>r 7w2dif3` (7 dados, 2 de Fúria, dificuldade 3) e `>r furia`",
-  "  Assimilação: `>r as3+2` (Instinto 3 + Aptidão 2), `as3+2m2` mantém 2, `as3+2!` age por Instinto",
+  "  Assimilação: `>r as3+2` (Instinto 3 + Aptidão 2), `as3+2m2` mantém 2, `as3+2!` age por Instinto. Escolho os dados pelos botões do cartão",
   "`>conta` digo a qual conta do painel seu Discord está ligado · `>vincular CÓDIGO` liga outra",
   "Pelo Crimson Dawn, a aba Trilhas me controla direto, com saída **Discord**.",
 ].join("\n");
 
 export const HELP_OUTROS = [
   "**Comandos disponíveis:**",
-  "`>r <dados> [nome]` rola dados neste canal. Exemplos: `>r 1d20+5 ataque`, `>r 7w2dif3` (Lobisomem), `>r as3+2` (Assimilação).",
+  "`>r <dados> [nome]` rola dados neste canal. Exemplos: `>r 1d20+5 ataque`, `>r 7w2dif3` (Lobisomem), `>r as3+2` (Assimilação; os dados mantidos são escolhidos pelos botões do cartão).",
   "`>vincular CÓDIGO` vincula este Discord à sua conta do painel. O código fica no menu da conta.",
   "`>conta` informa a conta vinculada.",
   "Com conta vinculada: `>join`, `>leave`, `>play <link do YouTube>`, `>next`, `>pause`, `>resume`, `>stop`, `>volume <0-100>`, `>tocando`.",

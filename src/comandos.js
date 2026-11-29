@@ -3,6 +3,7 @@ import { YT_RE } from "./audio.js";
 import { PREFIX } from "./config.js";
 import { contaDe, vincular } from "./contas.js";
 import { falas, HELP_MESTRE, HELP_OUTROS, isMestre, JOGOS, JOGOS_FORMAL, pick } from "./personalidade.js";
+import { escolherDados } from "./escolha.js";
 import { rollEmbed, rollFromText } from "./rolagens.js";
 import { advance, cleanTrack, currentConnection, currentSource, fadeOutAll, join, leave, player, playlist, playTrack, requireYtdlp } from "./voz.js";
 
@@ -46,6 +47,7 @@ export async function onMessage(msg) {
     if (!rolls) return void reply(f.dadoRuim(erro));
     const quem = msg.member?.displayName ?? msg.author.username;
     const r = rolls[0];
+    if (rolls.length === 1 && r.system === "assim") return void escolherDados(msg, r, quem, conta);
     const fala = rolls.length === 1 ? (r.crit ? pick(f.crit) : r.fumble ? pick(f.falha) : undefined) : undefined;
     return void msg.reply({ content: fala, embeds: [rollEmbed(rolls, quem, conta)], ...quieto });
   }

@@ -7,13 +7,14 @@
  *     O painel fala com ela por uma ponte HTTP que só aceita conexões do próprio PC (127.0.0.1).
  *
  * Código em src/: config, personalidade (falas), audio (ffmpeg e mixer), voz (canal e playlist),
- * rolagens (embeds de dados), contas (contas do painel vinculadas), comandos (">") e ponte (HTTP com o painel).
+ * rolagens (embeds de dados), escolha (botões para manter dados na Assimilação), contas (contas do painel vinculadas), comandos (">") e ponte (HTTP com o painel).
  *
  * Rodar:  npm install  →  copiar .env.example para .env  →  npm start
  */
 import { ActivityType, Events } from "discord.js";
 import { client } from "./src/cliente.js";
 import { onMessage } from "./src/comandos.js";
+import { onEscolha } from "./src/escolha.js";
 import { TOKEN } from "./src/config.js";
 import { FALAS } from "./src/personalidade.js";
 import { abrirPonte } from "./src/ponte.js";
@@ -24,6 +25,7 @@ client.once(Events.ClientReady, (c) => {
   c.user.setActivity("o Mestre", { type: ActivityType.Listening });
 });
 client.on(Events.MessageCreate, onMessage);
+client.on(Events.InteractionCreate, onEscolha);
 
 abrirPonte();
 

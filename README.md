@@ -53,7 +53,7 @@ O Mestre (`MESTRE_ID`) manda em tudo e recebe o tratamento de sempre. Quem tem c
 | `>pause` / `>resume` / `>stop` | Controla o que está tocando |
 | `>volume <0-100>` | Ajusta o volume |
 | `>tocando` | Diz o que está tocando |
-| `>r <dados> [nome]` | Rola dados no canal, como `>r 2d20kh1+5 ataque` ou `>r 6x4d6dl1`. Lobisomem: `>r 7w2dif3`, `>r furia`. Assimilação: `>r as3+2`, `>r as3+2!`. Qualquer um pode (`>roll` e `>rolar` também) |
+| `>r <dados> [nome]` | Rola dados no canal, como `>r 2d20kh1+5 ataque` ou `>r 6x4d6dl1`. Lobisomem: `>r 7w2dif3`, `>r furia`. Assimilação: `>r as3+2`, `>r as3+2!`; o cartão traz um botão por dado e quem rolou escolhe os que ficam (sem escolha em 15 minutos, ficam os melhores). Qualquer um pode (`>roll` e `>rolar` também) |
 | `>vincular CÓDIGO` | Liga o Discord de quem mandou à conta do painel que gerou o código |
 | `>conta` | Diz a qual conta do painel este Discord está ligado |
 | `ping`, `marco`, `bumerangue` | As brincadeiras de sempre |
