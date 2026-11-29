@@ -158,7 +158,7 @@ export async function cleanTrack(t) {
     kind,
     ref,
     title: String(t.title || path.basename(ref)),
-    volume: Math.max(0, Math.min(100, Number(t.volume) || 80)),
+    volume: Number.isFinite(Number(t.volume)) && t.volume !== null && t.volume !== "" ? Math.max(0, Math.min(100, Number(t.volume))) : 80,
     loop: !!t.loop,
     start,
     end,
