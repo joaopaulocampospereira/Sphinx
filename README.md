@@ -18,7 +18,8 @@ O terminal mostra "Estou pronta para servi-lo, Mestre." quando ela entra.
 Deixe a Phinx rodando e, na aba **Trilhas** do painel, troque a saída para **Discord**. Entre num canal de voz e clique em **chamar**; ou só dê play, que ela vai atrás de você.
 
 - Arquivos do PC e links do YouTube tocam no Discord.
-- Spotify só toca no computador (o Spotify não permite transmitir pelo bot).
+- Quem entra no painel com outra conta também toca músicas do próprio computador no Discord: o navegador envia o arquivo para a Phinx na hora do play (e as duas próximas já vão adiantadas). Ela guarda os envios por 3 dias desde o último uso, no máximo 2 GB, em `PHINX_ENVIOS` (padrão: pasta temporária do sistema). Arquivos de até 300 MB (`PHINX_ENVIO_MAX_MB`).
+- Spotify só toca no computador (o Spotify não permite transmitir pela Phinx).
 - O painel manda a playlist inteira. A Phinx troca de música com crossfade, respeita início, fim e trecho em loop de cada trilha, e segue sozinha para a próxima.
 
 ### Rolagens no Discord
@@ -28,6 +29,10 @@ Na **Mesa de dados** do painel, troque para **Discord** e escolha o canal. As ro
 O arquivo `dados.js` é gerado a partir do rolador do Crimson Dawn (o comando está na primeira linha dele). Não edite à mão.
 
 A ponte com o painel fica em `http://127.0.0.1:3131` e só aceita conexões do próprio PC. Se quiser uma senha, preencha `PHINX_KEY` aqui e no `.env.local` do Crimson Dawn.
+
+### Hospedar a Phinx
+
+Numa hospedagem, ponha `PHINX_HOST=0.0.0.0` (ela só abre a ponte assim com `PHINX_KEY` preenchida), `PAINEL_URL` com o endereço do painel, e no painel `PHINX_URL` com o endereço dela e a mesma `PHINX_KEY`. Os envios de áudio passam pelo painel, então nada muda para quem usa.
 
 ## Contas do painel
 

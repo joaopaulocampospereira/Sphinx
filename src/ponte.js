@@ -1,9 +1,10 @@
-// Ponte HTTP com o Crimson Dawn. Escuta só em 127.0.0.1; com PHINX_KEY, exige a senha no cabeçalho.
+// Ponte HTTP com o Crimson Dawn. Escuta em 127.0.0.1 (ou PHINX_HOST); com PHINX_KEY, exige a senha no cabeçalho.
 import http from "node:http";
 import { AudioPlayerStatus } from "@discordjs/voice";
 import { client, erro, exigirPronta } from "./cliente.js";
-import { KEY, MESTRE, PORT } from "./config.js";
+import { HOST, KEY, MESTRE, PORT } from "./config.js";
 import { contaDoPedido } from "./contas.js";
+import { limparEnvios, receberEnvio, temEnvio } from "./envios.js";
 import { canalDeTexto, rollEmbed } from "./rolagens.js";
 import { advance, cleanTrack, currentConnection, currentSource, ensureVoice, fadeOutAll, findMestreVoice, leave, player, playlist, playTrack, requireYtdlp, ytdlpStatus } from "./voz.js";
 
@@ -109,7 +110,17 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(data));
   };
   if (KEY && req.headers["x-phinx-key"] !== KEY) return send(401, { error: "Senha da ponte errada (PHINX_KEY)." });
-  const route = routes[`${req.method} ${req.url?.split("?")[0]}`];
+  const url = new URL(req.url ?? "/", "http://phinx");
+  // envio de áudio: o corpo é o próprio arquivo, sem JSON (o nome vem pronto do painel)
+  if (url.pathname === "/envio") {
+    try {
+      if (req.method === "GET") return send(200, { ok: true, tem: await temEnvio(url.searchParams.get("nome")) });
+      if (req.method === "POST") return send(200, { ok: true, ...(await receberEnvio(req, req.headers["x-envio-nome"])) });
+    } catch (e) {
+      return send(e.code >= 400 && e.code < 600 ? e.code : 500, { error: e.message ?? "Erro" });
+    }
+  }
+  const route = routes[`${req.method} ${url.pathname}`];
   if (!route) return send(404, { error: "Rota desconhecida" });
   let body = {};
   if (req.method === "POST") {
@@ -135,5 +146,12 @@ const server = http.createServer(async (req, res) => {
 });
 
 export function abrirPonte() {
-  server.listen(PORT, "127.0.0.1", () => console.log(`Ponte com o Crimson Dawn em http://127.0.0.1:${PORT}`));
+  const local = ["127.0.0.1", "localhost", "::1"].includes(HOST);
+  if (!local && !KEY) {
+    console.error(`PHINX_HOST=${HOST} abre a ponte para fora do PC. Preencha PHINX_KEY antes (e a mesma no painel).`);
+    return;
+  }
+  server.listen(PORT, HOST, () => console.log(`Ponte com o Crimson Dawn em http://${HOST}:${PORT}`));
+  void limparEnvios();
+  setInterval(() => void limparEnvios(), 3600_000).unref();
 }

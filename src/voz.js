@@ -15,6 +15,7 @@ import {
 import { AUDIO_EXT, checkYtdlp, Mixer, Source, YT_RE } from "./audio.js";
 import { client, erro } from "./cliente.js";
 import { MESTRE } from "./config.js";
+import { caminhoDoEnvio, temEnvio } from "./envios.js";
 
 export const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
 player.on("error", (e) => console.error("[voz]", e.message));
@@ -141,10 +142,15 @@ export async function ensureVoice(conta) {
 
 /** Valida e normaliza uma faixa vinda de fora. Lança erro com código HTTP. */
 export async function cleanTrack(t) {
-  const kind = t.kind === "local" || t.kind === "file" ? "local" : t.kind === "youtube" ? "youtube" : null;
-  if (!kind) throw erro("Só toco arquivos do PC e links do YouTube.", 400);
-  const ref = String(t.ref ?? "");
-  if (kind === "local") {
+  const kind = t.kind === "local" || t.kind === "file" || t.kind === "upload" ? "local" : t.kind === "youtube" ? "youtube" : null;
+  if (!kind) throw erro("Só toco arquivos e links do YouTube.", 400);
+  let ref = String(t.ref ?? "");
+  if (t.kind === "upload") {
+    // arquivo enviado pelo painel, do computador de quem usa
+    const nome = ref;
+    ref = caminhoDoEnvio(nome);
+    if (!(await temEnvio(nome))) throw erro(`O arquivo "${String(t.title || "sem nome")}" ainda não chegou até mim.`, 400);
+  } else if (kind === "local") {
     if (!path.isAbsolute(ref) || !AUDIO_EXT.includes(path.extname(ref).toLowerCase()) || !existsSync(ref)) {
       throw erro(`Arquivo de áudio não encontrado: ${path.basename(ref)}`, 400);
     }
